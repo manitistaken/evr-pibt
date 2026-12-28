@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: If you use this code or data, please cite the paper.
+title: "EVR-PIBT: code and data"
+authors:
+  - family-names: Agarwal
+    given-names: Manit
+license: MIT
+version: 1.0.0
+date-released: 2026-12-28
+repository-code: https://github.com/manitistaken/evr-pibt
+preferred-citation:
+  type: article
+  title: "Lifelong Reachability in Multi-Agent Path Finding for All Maps through Empty Vertex Routing"
+  authors:
+    - family-names: Agarwal
+      given-names: Manit
+  year: 2026

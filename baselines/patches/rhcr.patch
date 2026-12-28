@@ -1,0 +1,448 @@
+diff --git a/grid_main.cpp b/grid_main.cpp
+new file mode 100644
+index 0000000..f9d81bc
+--- /dev/null
++++ b/grid_main.cpp
+@@ -0,0 +1,66 @@
++// EVR-PIBT patch: a driver for the GRID scenario only, without boost::program_options and
++// boost::filesystem (needs only the header files of Boost).
++// Same solver settings as src/driver.cpp's defaults for PBS with SIPP (lazyP false, prioritize_start true, CAT false,
++// no ID, no rotation, k_robust 0, travel_time_window 0). Build: every src/*.cpp except driver.cpp, plus this file.
++// Usage: grid_main MAP SCEN AGENTS SEED STEPS OUTDIR SIMULATION_WINDOW PLANNING_WINDOW CUTOFF_SEC [SOLVER]
++#include "GridSystem.h"
++#include <sys/stat.h>
++
++int main(int argc, char** argv)
++{
++	if (argc < 10)
++	{
++		std::cerr << "usage: grid_main MAP SCEN AGENTS SEED STEPS OUTDIR SIM_WINDOW PLAN_WINDOW CUTOFF_SEC [PBS|ECBS|WHCA]" << std::endl;
++		return 2;
++	}
++	std::string map = argv[1], scen = argv[2], outdir = argv[6];
++	int agents = atoi(argv[3]), seed = atoi(argv[4]), steps = atoi(argv[5]);
++	int sim_window = atoi(argv[7]), plan_window = atoi(argv[8]), cutoff = atoi(argv[9]);
++	std::string solver_name = argc > 10 ? argv[10] : "PBS";
++	mkdir(outdir.c_str(), 0755);
++
++	GridGraph G;
++	if (!G.load_map(map))
++		return -1;
++	SingleAgentSolver* path_planner = new SIPP();
++	MAPFSolver* solver;
++	if (solver_name == "PBS")
++	{
++		PBS* pbs = new PBS(G, *path_planner);
++		pbs->lazyPriority = false;
++		pbs->prioritize_start = true;
++		pbs->setRT(false, true);
++		solver = pbs;
++	}
++	else if (solver_name == "ECBS")
++	{
++		ECBS* ecbs = new ECBS(G, *path_planner);
++		ecbs->potential_function = "NONE";
++		ecbs->potential_threshold = 0;
++		ecbs->suboptimal_bound = 1.5;
++		solver = ecbs;
++	}
++	else
++		solver = new WHCAStar(G, *path_planner);
++
++	GridSystem system(G, *solver);
++	system.outfile = outdir;
++	system.screen = 1;
++	system.log = false;
++	system.num_of_drives = agents;
++	system.time_limit = cutoff;
++	system.simulation_window = sim_window;
++	system.planning_window = plan_window;
++	system.travel_time_window = 0;
++	system.consider_rotation = false;
++	system.k_robust = 0;
++	system.hold_endpoints = false;
++	system.useDummyPaths = false;
++	system.seed = seed;
++	srand(seed);
++	if (!system.load_scenario(scen))
++		return -1;
++	G.preprocessing(false);
++	system.simulate(steps, outdir + "/out.txt");
++	return 0;
++}
+diff --git a/inc/GridGraph.h b/inc/GridGraph.h
+new file mode 100644
+index 0000000..e35c178
+--- /dev/null
++++ b/inc/GridGraph.h
+@@ -0,0 +1,13 @@
++#pragma once
++// EVR-PIBT patch: a MovingAI benchmark map (.map, "type octile") as an RHCR graph.
++// Every free cell can be a goal; distance tables for every free cell, by breadth-first search (unit weights).
++#include "BasicGraph.h"
++
++class GridGraph :
++	public BasicGraph
++{
++public:
++	vector<int> free_cells;
++	bool load_map(string fname);
++	void preprocessing(bool consider_rotation);
++};
+diff --git a/inc/GridSystem.h b/inc/GridSystem.h
+new file mode 100644
+index 0000000..79637fa
+--- /dev/null
++++ b/inc/GridSystem.h
+@@ -0,0 +1,28 @@
++#pragma once
++// EVR-PIBT patch: RHCR on a MovingAI map with fixed per-agent goal lists, read from a
++// scenario file (version 1; per agent: 0, map, width, height, start x, start y, goal 1 x, goal 1 y, ...). Goals are
++// handed out as in KivaSystem (enough goals to cover the next simulation window, by Manhattan distance), taken in
++// order from each agent's list. Every executed step is written out ("t:(x,y),..." with x = column, y = row) as it
++// happens, so a run cut short by a time cap still leaves its steps; the run does not stop when congested (counted).
++#include "BasicSystem.h"
++#include "GridGraph.h"
++
++class GridSystem :
++	public BasicSystem
++{
++public:
++	GridSystem(const GridGraph& G, MAPFSolver& solver);
++	bool load_scenario(const std::string& fname);
++	void simulate(int simulation_time, const std::string& solution_file);
++
++private:
++	const GridGraph& G;
++	vector<int> start_cells;
++	vector<vector<int>> goal_lists;
++	vector<int> next_goal;
++	long long exhausted = 0;
++
++	void initialize();
++	void update_goal_locations();
++	void write_step(std::ofstream& out, int t) const;
++};
+diff --git a/inc/LRAStar.h b/inc/LRAStar.h
+index 61a3e1f..edfd5e4 100644
+--- a/inc/LRAStar.h
++++ b/inc/LRAStar.h
+@@ -32,6 +32,8 @@ private:
+     StateTimeAStar astar; // TODO: delete this
+     unordered_map<int, int> curr_locations; // key = location, value = agent_id
+     unordered_map<int, int> next_locations; // key = location, value = agent_id
++    unordered_map<int, int> prev_at; // EVR-PIBT patch: key = location at t-1, value = agent_id
++    bool swap_with(int agent, int loc, int t) const; // EVR-PIBT patch
+     // vector<list<pair<int, int> > > trajectories;
+ 
+     void print_results() const;
+diff --git a/src/GridGraph.cpp b/src/GridGraph.cpp
+new file mode 100644
+index 0000000..5606686
+--- /dev/null
++++ b/src/GridGraph.cpp
+@@ -0,0 +1,98 @@
++#include "GridGraph.h"
++#include <fstream>
++#include <sstream>
++#include <deque>
++#include <cfloat>
++
++bool GridGraph::load_map(std::string fname)
++{
++	std::ifstream f(fname.c_str());
++	if (!f.is_open())
++	{
++		std::cout << "Map file " << fname << " does not exist. " << std::endl;
++		return false;
++	}
++	std::size_t pos = fname.rfind('.');
++	map_name = fname.substr(0, pos);
++	std::string line, word;
++	rows = cols = -1;
++	while (std::getline(f, line))   // header: type / height / width / map
++	{
++		std::stringstream ss(line);
++		ss >> word;
++		if (word == "height") ss >> rows;
++		else if (word == "width") ss >> cols;
++		else if (word == "map") break;
++	}
++	if (rows <= 0 || cols <= 0)
++	{
++		std::cout << "Bad map header in " << fname << std::endl;
++		return false;
++	}
++	move[0] = 1;
++	move[1] = -cols;
++	move[2] = -1;
++	move[3] = cols;
++	types.resize(rows * cols);
++	weights.resize(rows * cols);
++	for (int i = 0; i < rows; i++)
++	{
++		std::getline(f, line);
++		for (int j = 0; j < cols; j++)
++		{
++			int id = cols * i + j;
++			weights[id].resize(5, WEIGHT_MAX);
++			char ch = j < (int)line.size() ? line[j] : '@';
++			if (ch == '.' || ch == 'G' || ch == 'S')
++			{
++				types[id] = "Travel";
++				weights[id][4] = 1;
++				free_cells.push_back(id);
++			}
++			else
++				types[id] = "Obstacle";
++		}
++	}
++	for (int i = 0; i < cols * rows; i++)
++	{
++		if (types[i] == "Obstacle")
++			continue;
++		for (int dir = 0; dir < 4; dir++)
++		{
++			int j = i + move[dir];
++			if (0 <= j && j < cols * rows && get_Manhattan_distance(i, j) <= 1 && types[j] != "Obstacle")
++				weights[i][dir] = 1;
++			else
++				weights[i][dir] = WEIGHT_MAX;
++		}
++	}
++	std::cout << "Map size: " << rows << "x" << cols << " with " << free_cells.size() << " free cells" << std::endl;
++	return true;
++}
++
++void GridGraph::preprocessing(bool consider_rotation)
++{
++	this->consider_rotation = consider_rotation;   // the adapter runs without rotation
++	for (int root : free_cells)
++	{
++		std::vector<double> res(this->size(), DBL_MAX);
++		std::deque<int> q{root};
++		res[root] = 0;
++		while (!q.empty())
++		{
++			int x = q.front();
++			q.pop_front();
++			for (int dir = 0; dir < 4; dir++)
++			{
++				if (weights[x][dir] >= WEIGHT_MAX - 1) continue;
++				int y = x + move[dir];
++				if (res[y] == DBL_MAX)
++				{
++					res[y] = res[x] + 1;
++					q.push_back(y);
++				}
++			}
++		}
++		heuristics[root] = res;
++	}
++}
+diff --git a/src/GridSystem.cpp b/src/GridSystem.cpp
+new file mode 100644
+index 0000000..35c458d
+--- /dev/null
++++ b/src/GridSystem.cpp
+@@ -0,0 +1,123 @@
++#include "GridSystem.h"
++#include <fstream>
++#include <sstream>
++#include <chrono>
++
++GridSystem::GridSystem(const GridGraph& G, MAPFSolver& solver) : BasicSystem(G, solver), G(G) {}
++
++bool GridSystem::load_scenario(const std::string& fname)
++{
++	std::ifstream f(fname.c_str());
++	if (!f.is_open())
++	{
++		std::cout << "Scenario file " << fname << " does not exist." << std::endl;
++		return false;
++	}
++	std::string line;
++	std::getline(f, line);   // version 1
++	while ((int)start_cells.size() < num_of_drives && std::getline(f, line))
++	{
++		std::stringstream ss(line);
++		std::string bucket, mapname;
++		int w, h, x, y;
++		ss >> bucket >> mapname >> w >> h >> x >> y;
++		start_cells.push_back(y * G.get_cols() + x);
++		vector<int> seq;
++		while (ss >> x >> y)
++			seq.push_back(y * G.get_cols() + x);
++		goal_lists.push_back(seq);
++	}
++	if ((int)start_cells.size() != num_of_drives)
++	{
++		std::cout << "Scenario has " << start_cells.size() << " agents, need " << num_of_drives << std::endl;
++		return false;
++	}
++	return true;
++}
++
++void GridSystem::initialize()
++{
++	initialize_solvers();
++	starts.resize(num_of_drives);
++	goal_locations.resize(num_of_drives);
++	paths.resize(num_of_drives);
++	finished_tasks.resize(num_of_drives);
++	next_goal.assign(num_of_drives, 0);
++	num_of_tasks = 0;
++	timestep = 0;
++	for (int k = 0; k < num_of_drives; k++)
++	{
++		starts[k] = State(start_cells[k], 0, -1);
++		paths[k].emplace_back(starts[k]);
++		finished_tasks[k].emplace_back(start_cells[k], 0);
++		goal_locations[k].emplace_back(goal_lists[k][next_goal[k]++], 0);
++	}
++}
++
++void GridSystem::update_goal_locations()
++{
++	for (int k = 0; k < num_of_drives; k++)   // as KivaSystem (no held endpoints, no dummy paths)
++	{
++		int curr = paths[k][timestep].location;
++		pair<int, int> goal = goal_locations[k].empty() ? make_pair(curr, 0) : goal_locations[k].back();
++		double min_timesteps = G.get_Manhattan_distance(goal.first, curr);
++		while (min_timesteps <= simulation_window)
++		{
++			if (next_goal[k] >= (int)goal_lists[k].size())
++			{   // repeat the list when it is used up (counted)
++				exhausted++;
++				next_goal[k] = 0;
++			}
++			pair<int, int> next = make_pair(goal_lists[k][next_goal[k]++], 0);
++			goal_locations[k].emplace_back(next);
++			min_timesteps += G.get_Manhattan_distance(next.first, goal.first);
++			goal = next;
++		}
++	}
++}
++
++void GridSystem::write_step(std::ofstream& out, int t) const
++{
++	out << t << ":";
++	for (int k = 0; k < num_of_drives; k++)
++	{
++		int loc = paths[k][t].location;
++		out << "(" << loc % G.get_cols() << "," << loc / G.get_cols() << "),";
++	}
++	out << "\n";
++}
++
++void GridSystem::simulate(int simulation_time, const std::string& solution_file)
++{
++	this->simulation_time = simulation_time;
++	initialize();
++	std::ofstream out(solution_file.c_str());
++	out << "solution=\n";
++	write_step(out, 0);
++	out.flush();
++	long long congested_windows = 0;
++	double comp_ms = 0;
++	for (; timestep < simulation_time; timestep += simulation_window)
++	{
++		update_start_locations();
++		update_goal_locations();
++		auto t0 = std::chrono::steady_clock::now();
++		solve();
++		comp_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++		auto done = move();
++		num_of_tasks += (int)done.size();
++		int last = std::min(timestep + simulation_window, simulation_time);
++		for (int t = timestep + 1; t <= last; t++)
++			write_step(out, t);
++		out.flush();
++		if (congested())
++			congested_windows++;
++		if (screen && (timestep / simulation_window) % 200 == 0)
++			std::cout << "timestep " << timestep << " tasks " << num_of_tasks << " planner ms " << comp_ms << std::endl;
++	}
++	out << "total_completed_tasks=" << num_of_tasks << "\n";
++	out << "comp_time=" << comp_ms << "\n";
++	out << "congested_windows=" << congested_windows << "\n";
++	out << "goal_list_exhausted=" << exhausted << "\n";
++	out.close();
++}
+diff --git a/src/LRAStar.cpp b/src/LRAStar.cpp
+index 1df6c10..d444e49 100644
+--- a/src/LRAStar.cpp
++++ b/src/LRAStar.cpp
+@@ -152,6 +152,18 @@ Path LRAStar::find_shortest_path(const State& start, const vector<pair<int, int>
+ 
+ 
+ 
++// EVR-PIBT patch: with k_robust = 0 the repair below checked only vertex conflicts, so two agents could swap
++// across an edge (2,020 swaps in 100 steps on room-64-64-8 with 1,500 agents).
++bool LRAStar::swap_with(int agent, int loc, int t) const
++{
++    auto it = prev_at.find(loc);
++    if (it == prev_at.end() || it->second == agent)
++        return false;
++    int b = it->second;
++    return (int)solution[b].size() > t && solution[b][t].location == solution[agent][t - 1].location;
++}
++
++
+ void LRAStar::resolve_conflicts(const vector<Path>& input_paths)
+ {
+     num_wait_commands = 0;
+@@ -172,6 +184,9 @@ void LRAStar::resolve_conflicts(const vector<Path>& input_paths)
+     for (int t = 1; t <= simulation_window; t++)
+     {
+         next_locations.clear();
++        prev_at.clear();   // EVR-PIBT patch
++        for (int k = 0; k < num_of_agents; k++)
++            prev_at[solution[k][t - 1].location] = k;
+         vector<int> agents_list(num_of_agents);
+         for (int k = 0; k < num_of_agents; k++)
+         {
+@@ -201,6 +216,10 @@ void LRAStar::resolve_conflicts(const vector<Path>& input_paths)
+             { // The agent cannot move because its next location is occupied currently
+                 wait_command(agent, t, path_pointers);
+             }
++            else if (swap_with(agent, loc, t))
++            { // EVR-PIBT patch: the agent standing on loc at t-1 is already moving into this agent's cell (a swap)
++                wait_command(agent, t, path_pointers);
++            }
+             else // The agent wants to move to a location that is currently empty
+             {
+                 auto other = next_locations.find(loc);
+diff --git a/src/driver.cpp b/src/driver.cpp
+index 40cdcf4..0d2894c 100644
+--- a/src/driver.cpp
++++ b/src/driver.cpp
+@@ -2,6 +2,7 @@
+ #include "SortingSystem.h"
+ #include "OnlineSystem.h"
+ #include "BeeSystem.h"
++#include "GridSystem.h"   // EVR-PIBT patch
+ #include "ID.h"
+ #include <boost/program_options.hpp>
+ #include <boost/filesystem.hpp>
+@@ -215,6 +216,20 @@ int main(int argc, char** argv)
+ 		system.simulate(vm["simulation_time"].as<int>());
+ 		return 0;
+ 	}
++	else if (vm["scenario"].as<string>() == "GRID")   // EVR-PIBT patch: MovingAI map, goal lists from --task
++	{
++		GridGraph G;
++		if (!G.load_map(vm["map"].as<std::string>()))
++			return -1;
++		MAPFSolver* solver = set_solver(G, vm);
++		GridSystem system(G, *solver);
++		set_parameters(system, vm);
++		if (!system.load_scenario(vm["task"].as<std::string>()))
++			return -1;
++		G.preprocessing(system.consider_rotation);
++		system.simulate(vm["simulation_time"].as<int>(), vm["output"].as<std::string>() + "/out.txt");
++		return 0;
++	}
+ 	else if (vm["scenario"].as<string>() == "BEE")
+ 	{
+ 		BeeGraph G;

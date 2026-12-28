@@ -1,0 +1,91 @@
+% Why L(G) empty vertices are necessary: passage (v0, v1, v2, v3), l(s) = 3 + 2 = 5, drawn with 4 empty vertices.
+\RequirePackage{fix-cm}
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\DeclareMathSizes{6}{6}{4.5}{4}
+\usetikzlibrary{decorations.pathreplacing,shapes.geometric}
+
+\definecolor{blueag}{RGB}{31,94,184}
+\definecolor{sideU}{RGB}{226,232,240}
+\definecolor{sideZ}{RGB}{252,236,214}
+\definecolor{holered}{RGB}{200,40,40}
+
+% one font size (6 pt) for every label
+\newcommand{\labfont}{\fontsize{6}{7}\selectfont}
+\tikzset{lab/.style={font=\labfont, inner sep=0.5pt},
+         note/.style={font=\labfont, align=center, inner sep=0pt},
+         box/.style={black!75, line width=0.45pt, dash pattern=on 1.2pt off 0.9pt}}
+
+% one cell at (x,y), drawn white (empty) unless an agent is put on it
+\newcommand{\cell}[2]{\draw[fill=white, draw=black!55, line width=0.4pt]
+  ({#1-0.42},{#2-0.42}) rectangle ({#1+0.42},{#2+0.42});}
+% the H map: left bar x=0 (U, junction v0 at (0,0)), passage cells (1,0),(2,0), right bar x=3 (Z, junction v3 at (3,0))
+\newcommand{\hmap}{%
+  \fill[sideU, rounded corners=2pt] (-0.58,-2.58) rectangle (0.58,2.58);
+  \fill[sideZ, rounded corners=2pt] (2.42,-2.58) rectangle (3.58,2.58);
+  \foreach \y in {-2,...,2} {\cell{0}{\y} \cell{3}{\y}}
+  \cell{1}{0} \cell{2}{0}
+  \node[lab] at (0,3.0) {$U$};
+  \node[lab] at (3,3.0) {$Z$};
+}
+\newcommand{\ag}[2]{\fill[black] (#1,#2) circle (0.25);}
+\newcommand{\blue}[2]{\fill[blueag] (#1,#2) circle (0.29);
+  \node[font=\labfont, text=white, inner sep=0pt] at (#1,#2) {$a$};}
+\newcommand{\goal}[2]{\node[star, star points=5, star point ratio=2.2, fill=orange!90!black,
+  inner sep=0pt, minimum size=4.2pt] at ({#1+0.2},{#2+0.2}) {};}
+
+\begin{document}
+\begin{tikzpicture}[x=0.46cm, y=0.46cm]
+
+% ---------------- (a) setup ----------------
+\begin{scope}[shift={(0,0)}]
+  \hmap
+  \blue{0}{1}
+  \ag{0}{2} \ag{0}{-1} \ag{0}{-2}
+  \ag{1}{0}
+  \ag{3}{1} \ag{3}{-1} \ag{3}{-2}
+  \goal{3}{2}
+  \draw[decorate, decoration={brace, mirror, amplitude=2.5pt}, line width=0.45pt]
+    (0,-0.75) -- (3,-0.75) node[midway, below=2pt, lab] {$|s|=3$};
+  \cell{0}{-1} \cell{3}{-1} \ag{0}{-1} \ag{3}{-1}
+  % v0 and v3 are labelled in (a) only; in (b) and (c) the labels would collide between panels
+  \node[lab, anchor=east] at (-0.66,0) {$v_0$};
+  \node[lab, anchor=west] at (3.66,0) {$v_3$};
+  \node[lab] at (1.5,-3.3) {(a) $\ell(s)=5$, $E=4$};
+\end{scope}
+
+% ---------------- (b) a steps onto v0 ----------------
+\begin{scope}[shift={(5.3,0)}]
+  \hmap
+  \blue{0}{0}
+  \ag{0}{2} \ag{0}{-1} \ag{0}{-2}
+  \ag{1}{0}
+  \ag{3}{1} \ag{3}{-1} \ag{3}{-2}
+  \goal{3}{2}
+  % the vertices ahead of a: inner passage cells and Z
+  \draw[box] (0.52,-0.5) -- (2.34,-0.5) -- (2.34,-2.66) -- (3.66,-2.66) -- (3.66,2.66)
+    -- (2.34,2.66) -- (2.34,0.5) -- (0.52,0.5) -- cycle;
+  \node[note, text=holered, inner sep=1pt, anchor=west] (le) at (0.82,1.3) {empty};
+  \draw[->, holered, line width=0.4pt, shorten <=0.5pt] (le.west) -- (0.47,1.05);
+  \node[note] at (1.45,-1.6) {ahead\\$F=4$};
+  \node[lab] at (1.5,-3.3) {(b) $a$ enters: $F\ge 4$};
+\end{scope}
+
+% ---------------- (c) a on v3 ----------------
+\begin{scope}[shift={(10.6,0)}]
+  \hmap
+  \blue{3}{0}
+  \ag{0}{2} \ag{0}{-1} \ag{0}{-2}
+  \ag{3}{1} \ag{3}{2} \ag{3}{-1} \ag{3}{-2}
+  \goal{3}{2}
+  % the vertices ahead of a: Z without v3, all four taken
+  \draw[box] (2.34,0.5) rectangle (3.66,2.66);
+  \draw[box] (2.34,-2.66) rectangle (3.66,-0.5);
+  \node[note] at (1.45,1.6) {ahead\\$F=4$\\full};
+  \node[note] at (1.4,-1.6) {4 empty\\cells\\behind};
+  \node[lab] at (1.5,-3.3) {(c) $a$ on $v_3$: stuck};
+\end{scope}
+
+\end{tikzpicture}
+\end{document}

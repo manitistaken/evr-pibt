@@ -1,0 +1,69 @@
+diff --git a/lacam/src/lacam.cpp b/lacam/src/lacam.cpp
+index d108537..13db451 100644
+--- a/lacam/src/lacam.cpp
++++ b/lacam/src/lacam.cpp
+@@ -81,8 +81,8 @@ HNode::HNode(Config _Q, DistTable *D, HNode *_parent,
+ 
+     // set priorities
+     if (has_override) {
++      // EVR-PIBT patch 1: keep the tie-break between agents of equal priority fixed, as in PIBT
+       priorities[i] = (*initial_priorities)[i];
+-      std::get<2>(priorities[i]) = (float)dist_to_goal / 10000;
+     } else if (parent == nullptr) {
+       // initialize
+       priorities[i] = std::make_tuple(0, 0, (float)dist_to_goal / 10000);
+diff --git a/lacam/src/lifelong_runner.cpp b/lacam/src/lifelong_runner.cpp
+index 414895f..5fd1a54 100644
+--- a/lacam/src/lifelong_runner.cpp
++++ b/lacam/src/lifelong_runner.cpp
+@@ -1,6 +1,7 @@
+ #include "../include/lifelong_runner.hpp"
+ 
+ #include <algorithm>
++#include <fstream>   // patch 3
+ #include <chrono>
+ #include <random>
+ #include <string>
+@@ -23,6 +24,16 @@ int run_lifelong(const Instance& base_ins, int verbose, float time_limit_sec,
+   Config current_goals = base_ins.goals;
+   Solution executed_solution;
+   executed_solution.push_back(current_config);
++  // EVR-PIBT patch 3: write every executed step at once, so that a run stopped by a time cap can be evaluated
++  std::ofstream step_log(output_name + ".progress");
++  auto log_step = [&](size_t t, const Config& C) {
++    step_log << t << ":";
++    for (auto v : C) step_log << "(" << v->index % G->width << "," << v->index / G->width << "),";
++    step_log << "\n";
++    step_log.flush();
++  };
++  step_log << "solution=\n";
++  log_step(0, current_config);
+   std::vector<Config> goals_history;
+   goals_history.push_back(current_goals);
+   std::mt19937 rng(seed + 1000);
+@@ -31,6 +42,9 @@ int run_lifelong(const Instance& base_ins, int verbose, float time_limit_sec,
+ 
+   // Local copy of predefined goals to consume
+   auto predefined_goals = base_ins.agent_predefined_goals;
++  // EVR-PIBT patch 2: repeat each agent's goal list when it is used up (goal 1 goes to the end of the list)
++  for (size_t i = 0; i < predefined_goals.size(); ++i)
++    if (!predefined_goals[i].empty()) predefined_goals[i].push_back(base_ins.goals[i]);
+ 
+   // Helper: generate a new random goal for agent i
+   auto generate_random_goal = [&](int agent_id) -> Vertex* {
+@@ -39,6 +53,7 @@ int run_lifelong(const Instance& base_ins, int verbose, float time_limit_sec,
+         !predefined_goals[agent_id].empty()) {
+       auto v = predefined_goals[agent_id].front();
+       predefined_goals[agent_id].pop_front();
++      predefined_goals[agent_id].push_back(v);   // patch 2
+       return v;
+     }
+ 
+@@ -268,6 +283,7 @@ int run_lifelong(const Instance& base_ins, int verbose, float time_limit_sec,
+ 
+     // Record goals and state at this timestep
+     executed_solution.push_back(next_config);
++    log_step(executed_solution.size() - 1, next_config);   // patch 3
+     goals_history.push_back(current_goals);
+     steps_done += 1;
+ 

@@ -1,0 +1,7 @@
+build/
+baselines/build/
+data/maps/
+__pycache__/
+figures/*.pdf
+figures/*.aux
+figures/*.log

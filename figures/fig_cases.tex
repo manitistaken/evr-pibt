@@ -1,0 +1,96 @@
+% The three places where a round can start (figure of the coverage lemma). b: top agent, star: its goal, P red, O yellow, A blue.
+\RequirePackage{fix-cm}
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage{times}
+\usepackage{amsmath,amssymb}
+\DeclareMathSizes{6}{6}{4.5}{4}
+\usetikzlibrary{shapes.geometric,decorations.pathreplacing}
+
+\definecolor{blueag}{RGB}{31,94,184}
+\colorlet{colP}{red!22}
+\colorlet{colO}{yellow!45}
+\colorlet{colA}{blueag!20}
+
+\newcommand{\labfont}{\fontsize{6}{7}\selectfont}
+\tikzset{lab/.style={font=\labfont, inner sep=0.5pt}}
+
+% a cell, optionally coloured: \cell[colour]{x}{y}
+\newcommand{\cell}[3][white]{\draw[fill=#1, draw=black!55, line width=0.4pt]
+  ({#2-0.42},{#3-0.42}) rectangle ({#2+0.42},{#3+0.42});}
+\newcommand{\junction}[2]{\draw[black, line width=0.9pt]
+  ({#1-0.42},{#2-0.42}) rectangle ({#1+0.42},{#2+0.42});}
+\newcommand{\ag}[2]{\fill[black] (#1,#2) circle (0.25);}
+\newcommand{\blue}[2]{\fill[blueag] (#1,#2) circle (0.29);
+  \node[font=\labfont, text=white, inner sep=0pt] at (#1,#2) {$a$};}
+\newcommand{\goal}[2]{\node[star, star points=5, star point ratio=2.2, fill=orange!90!black,
+    inner sep=0pt, minimum size=4.2pt] at (#1,#2) {};}
+% a column through J at (0,0): branch P up (red), branch O down (yellow)
+\newcommand{\branches}{%
+  \cell{0}{0}
+  \cell[colP]{0}{1} \cell[colP]{0}{2}
+  \cell[colO]{0}{-1} \cell[colO]{0}{-2}
+}
+
+\begin{document}
+\begin{tikzpicture}[x=0.40cm, y=0.40cm]
+
+% ---------------- (a) b of degree two ----------------
+\begin{scope}[shift={(0,0)}]
+  \branches
+  \cell{1}{0} \cell{2}{0} \cell[colA]{3}{0} \cell[colA]{4}{0}
+  \junction{0}{0}
+  \node[lab] at (0,1) {$y$};
+  \node[lab] at (2,-0.85) {$b$};
+  \node[lab] at (3,-0.85) {$n_0$};
+  \ag{1}{0} \ag{3}{0} \ag{4}{0}
+  \blue{2}{0}
+  \goal{4.2}{0.2}
+  \draw[decorate, decoration={brace, amplitude=2pt}, line width=0.45pt]
+    (0.5,0.62) -- (2.42,0.62) node[midway, above=1.5pt, lab] {way to $J$};
+  \node[lab] at (2,-3.3) {(a) $b$ of degree two};
+\end{scope}
+
+% ---------------- (b) b a junction, not a loop vertex ----------------
+\begin{scope}[shift={(7.0,0)}]
+  \branches
+  \cell[colA]{1}{0} \cell[colA]{2}{0}
+  \junction{0}{0}
+  \node[lab] at (0,1) {$y$};
+  \node[lab] at (1,-0.85) {$n_0$};
+  \ag{0}{2} \ag{1}{0} \ag{2}{0}
+  \blue{0}{0}
+  \goal{2.2}{0.2}
+  \node[lab] at (1,-3.3) {(b) junction at $b$};
+\end{scope}
+
+% ---------------- (c) b a loop vertex ----------------
+\begin{scope}[shift={(13.4,0)}]
+  % P = the three other cells of a 2x2 loop through J; O down
+  \cell{0}{0}
+  \cell[colP]{0}{1} \cell[colP]{-1}{1} \cell[colP]{-1}{0}
+  \cell[colO]{0}{-1} \cell[colO]{0}{-2}
+  \cell[colA]{1}{0} \cell[colA]{2}{0}
+  \junction{0}{0}
+  \node[lab] at (1,-0.85) {$n_0$};
+  \ag{0}{1} \ag{-1}{1} \ag{-1}{0} \ag{1}{0} \ag{2}{0}
+  \blue{0}{0}
+  \goal{2.2}{0.2}
+  \node[lab] at (0.5,-3.3) {(c) loop vertex at $b$};
+\end{scope}
+
+% ---------------- legend ----------------
+\newcommand{\key}[3][white]{\draw[fill=#1, draw=black!55, line width=0.4pt]
+  ({#2-0.3},-0.3) rectangle ({#2+0.3},0.3); \node[lab, anchor=west] at ({#2+0.45},0) {#3};}
+\begin{scope}[shift={(1.6,-4.7)}]
+  \key[colP]{0}{$P$}
+  \key[colO]{2.2}{$O$}
+  \key[colA]{4.4}{$A$}
+  \key{6.6}{$J$} \draw[black, line width=0.9pt] (6.3,-0.3) rectangle (6.9,0.3);
+  \fill[blueag] (8.8,0) circle (0.29);
+  \node[font=\labfont, text=white, inner sep=0pt] at (8.8,0) {$a$};
+  \node[lab, anchor=west] at (9.25,0) {$a_i$};
+  \goal{11.0}{0} \node[lab, anchor=west] at (11.3,0) {goal of $a_i$};
+\end{scope}
+
+\end{tikzpicture}
+\end{document}
